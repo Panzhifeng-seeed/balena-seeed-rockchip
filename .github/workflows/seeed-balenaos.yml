@@ -1,42 +1,76 @@
 name: Seeed BalenaOS Build
 
+# Scheduled runs only fire on the default branch; GitHub auto-disables
+# scheduled workflows on public repos after 60 days without new commits.
+
 on:
+  schedule:
+    # Monthly on the 1st at 03:00 UTC
+    - cron: "0 3 1 * *"
   workflow_dispatch:
     inputs:
       machine:
-        description: Board to build
-        required: true
+        description: Board to build (leave empty to build all boards)
+        required: false
         type: choice
         options:
           - recomputer-rk3576-devkit
           - recomputer-rk3588-devkit
       yocto_version:
         description: Yocto release series
-        required: true
+        required: false
         type: choice
         options:
           - wrynose
         default: wrynose
 
 concurrency:
-  group: balenaos-${{ github.workflow }}-${{ github.ref }}-${{ inputs.machine }}
-  cancel-in-progress: true
+  group: balenaos-${{ github.workflow }}-${{ github.ref }}-${{ inputs.machine || 'all' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  prepare:
+    name: Resolve machines to build
+    runs-on: ubuntu-24.04
+    outputs:
+      machines: ${{ steps.set.outputs.machines }}
+    steps:
+      - id: set
+        env:
+          SELECTED: ${{ inputs.machine }}
+        run: |
+          machines='["recomputer-rk3576-devkit", "recomputer-rk3588-devkit"]'
+          if [ -n "$SELECTED" ]; then
+            machines="[\"$SELECTED\"]"
+          fi
+          echo "machines=$machines" >> "$GITHUB_OUTPUT"
+
   build:
-    name: ${{ inputs.machine }}
+    name: ${{ matrix.machine }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    needs: prepare
+
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(needs.prepare.outputs.machines) }}
+
+    env:
+      MACHINE: ${{ matrix.machine }}
+      YOCTO_VERSION: ${{ inputs.yocto_version || 'wrynose' }}
+      BUILD_DIR: build-${{ inputs.yocto_version || 'wrynose' }}-${{ matrix.machine }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-
+      # Do NOT add easimon/maximize-build-space: it fallocates a /pv.img loop
+      # file on / that consumes all root free space (minus ~4GB reserve) to
+      # build an LVM over the build dir, starving the docker daemon whose
+      # /var/lib/docker lives on / — do_image_docker's final docker export
+      # then fails with "no space left on device" (2026-10-08 run 37738311859).
+      # The ~121GB left on / after the cleanup below fits the full build.
       - name: Free up runner disk space
         run: |
           sudo apt-get remove -yq \
@@ -51,6 +85,11 @@ jobs:
             /opt/ghc /usr/local/.ghcup
           sudo docker image prune -af > /dev/null 2>&1 || true
           df -h /
+
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
 
       - name: Install Yocto host dependencies
         run: |
@@ -67,28 +106,33 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Build BalenaOS image
-        env:
-          MACHINE: ${{ inputs.machine }}
-          YOCTO_VERSION: ${{ inputs.yocto_version }}
         run: |
           set -euo pipefail
           test "$YOCTO_VERSION" = wrynose
-          build_dir="build-${YOCTO_VERSION}-${MACHINE}"
           ./balena-yocto-scripts/build/barys \
             --machine "$MACHINE" \
-            --build-name "$build_dir" \
-            --remove-build \
+            --build-name "$BUILD_DIR" \
+            --bitbake-target balena-image \
+            -a "CI_MINIMAL_IMAGE=1" \
             --rm-work \
             --log
 
-      - name: Upload BalenaOS artifacts
+      - name: Upload BalenaOS image artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: balenaos-${{ inputs.machine }}-${{ inputs.yocto_version }}
+          name: balenaos-${{ matrix.machine }}-${{ github.run_number }}
           if-no-files-found: error
           retention-days: 14
           path: |
-            build-${{ inputs.yocto_version }}-${{ inputs.machine }}/tmp/deploy/images/${{ inputs.machine }}/*.balenaos-img*
-            build-${{ inputs.yocto_version }}-${{ inputs.machine }}/tmp/deploy/images/${{ inputs.machine }}/*.docker*
-            build-${{ inputs.yocto_version }}-${{ inputs.machine }}/tmp/deploy/images/${{ inputs.machine }}/rkspi_loader.img
-            build-${{ inputs.yocto_version }}-${{ inputs.machine }}/tmp/deploy/images/${{ inputs.machine }}/spl_loader_maskrom.bin
+            ${{ env.BUILD_DIR }}/tmp/deploy/images/${{ matrix.machine }}/*.balenaos-img*
+            ${{ env.BUILD_DIR }}/tmp/deploy/images/${{ matrix.machine }}/*.docker*
+
+      - name: Upload loader artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: balenaos-loaders-${{ matrix.machine }}-${{ github.run_number }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            ${{ env.BUILD_DIR }}/tmp/deploy/images/${{ matrix.machine }}/rkspi_loader.img
+            ${{ env.BUILD_DIR }}/tmp/deploy/images/${{ matrix.machine }}/spl_loader_maskrom.bin
