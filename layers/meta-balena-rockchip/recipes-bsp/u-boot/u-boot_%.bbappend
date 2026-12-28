@@ -2,29 +2,22 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/files:${SEEED_ROCKCHIP_LAYERDIR}/recipes-
 
 inherit resin-u-boot
 
+# resin-u-boot supplies the generic resin config fragments; the rockchip v5
+# defconfigs already carry everything board-specific (SPL memory layout,
+# env geometry, hush, FAT, setexpr, nvme).
 SRC_URI:append = " \
-    file://0001-balena-uboot-environment.patch \
+    file://0002-balena-bootcommand.patch \
     file://0005-balena-setexpr-decimal-result.patch \
 "
-SRC_URI:append:rk3588 = " \
-    file://0003-balena-rk3588-bootcommand.patch \
-    file://0004-balena-nvme-boot-environment.patch \
-"
-SRC_URI:append:rk3576 = " \
-    file://0002-balena-rk3576-bootcommand.patch \
-    file://0004-balena-nvme-boot-environment.patch \
-"
 
-SRC_URI:append:rk3588 = " file://balena-rk3588.cfg"
-SRC_URI:append:rk3576 = " file://balena-rk3576.cfg"
-UBOOT_EXTRA_CONFIG = "${UNPACKDIR}/balena-${RK_SOC_FAMILY}.cfg"
-
-# resin-u-boot adds generated environment files during configure. Remove stale
-# copies before it runs so repeated configure executions remain idempotent.
+# resin-u-boot adds generated env files during configure; remove stale copies
+# first so repeated configure executions stay idempotent.  config_defaults.h
+# only exists on the 2017.09 skeleton (v5 pulls config_resin.h via env_resin.h).
 do_configure:prepend() {
     sed -i '/^#include <env_resin.h>$/d; /^[[:space:]]*BALENA_ENV$/d' \
         ${S}/include/env_default.h
-    sed -i '/^#include <config_resin.h>$/d' ${S}/include/config_defaults.h
+    [ -f ${S}/include/config_defaults.h ] &&
+        sed -i '/^#include <config_resin.h>$/d' ${S}/include/config_defaults.h || true
     sed -i '/^return;$/d' ${S}/common/console.c
     sed -i 's/os_bc_wr_sz=0xd /os_bc_wr_sz=0xc /' ${S}/include/env_resin.h
 }
@@ -61,31 +54,16 @@ EOF2
     fi
 }
 
-BALENA_UBOOT_DEVICES = "0 1"
 UBOOT_EXTLINUX = "1"
 UBOOT_EXTLINUX_LABELS = "balenaOS"
 UBOOT_EXTLINUX_ROOT = "${resin_kernel_root}"
 UBOOT_EXTLINUX_KERNEL_ARGS = "${os_cmdline}"
-# UBOOT_EXTLINUX_FDT comes from the machine confs as "../${board_dtb}":
-# the FDT directive is macro-expanded by the pxe patch from the Seeed
-# BSP layer (0014-pxe-expand-fdt-macros), and ${board_dtb} is picked at
-# boot by seeed_eeprom_detect (0015-seeed-eeprom-dtb-select-env), which
-# keeps the per-SoC default when the board ID EEPROM carries no valid
-# data.  The ../ prefix is relative to /boot/extlinux/ with the DTBs
-# installed flat in /boot.
-# The FDTOVERLAYS list is fed from the fdtoverlays boot variable rather than
-# written into the generated extlinux.conf: the booted extlinux.conf lives in
-# the read-only rootfs (partition 4) and is replaced on every host OS update,
-# while /mnt/boot/extra_uEnv.txt on the FAT boot partition is imported into
-# the U-Boot environment before distro_bootcmd runs (env_resin.h's
-# resin_inject_env_file) and is preserved across updates.  An unset variable
-# expands to nothing, so no overlay is applied by default; the 0013-pxe patch
-# is what makes the directive expand macros at all.  The dtbos themselves
-# ship in the rootfs as /boot/<name>.dtbo (kernel-devicetree).
+# FDTOVERLAYS comes from the fdtoverlays boot variable (extra_uEnv.txt,
+# imported before distro_bootcmd) and FDT/FDTOVERLAYS are macro-expanded
+# by the BSP 0013-pxe patch; 0014 + PREBOOT pick ${board_dtb} for the FDT.
 UBOOT_EXTLINUX_FDTOVERLAYS = "${fdtoverlays}"
 BALENA_BOOT_PART = "3"
 BALENA_DEFAULT_ROOT_PART = "4"
-BALENA_UBOOT_DEVICE_TYPES = "mmc nvme"
 
 do_deploy:append() {
     KERNEL_CMDLINE_ARGS_FLASHER="console=tty1 console=ttyFIQ0,1500000n8 rw root=LABEL=flash-rootA rootfstype=ext4 rootwait flasher"
@@ -108,7 +86,7 @@ default balenaOS
 LABEL balenaOS
     KERNEL /${KERNEL_IMAGETYPE}
     FDT /\${board_dtb}
-    APPEND \${resin_kernel_root} \${os_cmdline} console=ttyFIQ0,1500000n8 rootfstype=ext4 rootwait initcall_blacklist=rockchip_sfc_driver_init,vendor_storage_init
+    APPEND \${resin_kernel_root} \${os_cmdline} console=ttyFIQ0,1500000n8 rootfstype=ext4 rootwait
 EOF2
 }
 

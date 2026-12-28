@@ -41,8 +41,9 @@
        "upgrade_available=0 \0" \
        "resin_flasher_flag_file=" __stringify(BALENA_FLASHER_FLAG_FILE) "\0" \
        "resin_image_flag_file=" __stringify(BALENA_IMAGE_FLAG_FILE) "\0" \
-       "resin_uboot_devices=" __stringify(BALENA_UBOOT_DEVICES) "\0" \
-       "resin_uboot_device_types=" __stringify(BALENA_UBOOT_DEVICE_TYPES) "\0" \
+       /* Scan order mirrors the production loader (0006 boot_targets): usb
+        * mass-storage devices, SD slot, nvme, eMMC.  Each phase imports
+        * extra_uEnv.txt and probes the flasher/image flags of its media. */
        "resin_boot_part=" __stringify(BALENA_BOOT_PART) "\0" \
        "resin_root_part=" __stringify(BALENA_DEFAULT_ROOT_PART) "\0" \
        "base_os_cmdline=" __stringify(BASE_OS_CMDLINE) "\0" \
@@ -113,25 +114,46 @@
                "fi; " \
                "fatload ${resin_scan_dev_type} ${resin_scan_dev_index}:${resin_boot_part} ${resin_kernel_load_addr} ${resin_image_flag_file};\0" \
        \
+       /* Per-media probe: import extra_uEnv.txt and detect the flasher\
+        * flag; called once per media from the phases below.  The flasher\
+        * short-circuit lives in resin_scan_devs, at its own script level. */\
+       "resin_scan_dev_entry=" \
+               "run balena_import_scan_dev_extra_env_file; " \
+               "if test ${resin_flasher_skip} = 0 && run resin_flasher_detect; then " \
+                       "setenv resin_flasher_dev_index ${resin_scan_dev_index}; " \
+                       "setenv resin_dev_type ${resin_scan_dev_type}; " \
+               "fi;\0" \
+       \
        "resin_scan_devs=" \
-               "echo Scanning ${resin_uboot_device_types} devices ${resin_uboot_devices}; " \
-               "for resin_scan_dev_type in ${resin_uboot_device_types}; do " \
-                       "for resin_scan_dev_index in ${resin_uboot_devices}; do " \
-                               "run balena_import_scan_dev_extra_env_file; " \
-                               "if test ${resin_flasher_skip} = 0 && run resin_flasher_detect; then " \
-                                       "setenv resin_flasher_dev_index ${resin_scan_dev_index}; " \
-                                       "setenv resin_dev_type ${resin_scan_dev_type}; " \
-                                       "exit; " \
-                               "else; " \
-                                       "if test -n \"${resin_image_dev_index}\"; then ;" \
-                                               "else if run resin_image_detect; then " \
-                                                       "setenv resin_image_dev_index ${resin_scan_dev_index}; " \
-                                                       "setenv resin_dev_type ${resin_scan_dev_type}; " \
-                                               "fi; " \
-                                       "fi; " \
-                               "fi; " \
-                       "done;" \
-               "done;\0"  \
+               "echo Scanning boot media in production order; " \
+               "setenv resin_scan_dev_type usb; usb start; " \
+               "for resin_scan_dev_index in 0 1; do run resin_scan_dev_entry; " \
+                       "if test -n \"${resin_flasher_dev_index}\"; then exit; fi; " \
+                       "if test -z \"${resin_image_dev_index}\"; then if run resin_image_detect; then " \
+                               "setenv resin_image_dev_index ${resin_scan_dev_index}; " \
+                               "setenv resin_dev_type ${resin_scan_dev_type}; " \
+                       "fi; fi; done; " \
+               "setenv resin_scan_dev_type mmc; " \
+               "for resin_scan_dev_index in 1; do run resin_scan_dev_entry; " \
+                       "if test -n \"${resin_flasher_dev_index}\"; then exit; fi; " \
+                       "if test -z \"${resin_image_dev_index}\"; then if run resin_image_detect; then " \
+                               "setenv resin_image_dev_index ${resin_scan_dev_index}; " \
+                               "setenv resin_dev_type ${resin_scan_dev_type}; " \
+                       "fi; fi; done; " \
+               "setenv resin_scan_dev_type nvme; " \
+               "for resin_scan_dev_index in 0 1; do run resin_scan_dev_entry; " \
+                       "if test -n \"${resin_flasher_dev_index}\"; then exit; fi; " \
+                       "if test -z \"${resin_image_dev_index}\"; then if run resin_image_detect; then " \
+                               "setenv resin_image_dev_index ${resin_scan_dev_index}; " \
+                               "setenv resin_dev_type ${resin_scan_dev_type}; " \
+                       "fi; fi; done; " \
+               "setenv resin_scan_dev_type mmc; " \
+               "for resin_scan_dev_index in 0; do run resin_scan_dev_entry; " \
+                       "if test -n \"${resin_flasher_dev_index}\"; then exit; fi; " \
+                       "if test -z \"${resin_image_dev_index}\"; then if run resin_image_detect; then " \
+                               "setenv resin_image_dev_index ${resin_scan_dev_index}; " \
+                               "setenv resin_dev_type ${resin_scan_dev_type}; " \
+                       "fi; fi; done;\0"  \
        \
        "resin_set_dev_index=" \
                "run resin_scan_devs; " \

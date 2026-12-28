@@ -1,0 +1,38 @@
+From: Balena RK35xx integration
+Subject: [PATCH] rockchip: boot through the balena environment
+
+Balena needs the resin environment filled (flasher/image device scan,
+root partition, kernel cmdline) before the boot scan runs, and when
+flasher media is found the boot_targets must narrow to it so the scan
+cannot pick an installed runtime on the same device instead.  The mmc
+controllers are probed in the production loader order before the scan:
+driver-model U-Boot does not lazily initialize them on fatload, and the
+scan reads extra_uEnv.txt and the flag files from every media.
+
+Replaces the 2017.09-era evb_rk35xx.h CONFIG_BOOTCOMMAND override: the
+resin steps and the flasher narrowing prefix the vendor bootstd chain
+(boot_fit + bootflow scan) in the rockchip-common.h #else branch, so
+non-balena configs keep the pristine vendor chain byte-for-byte.  The
+nvme scan runs ahead of the resin device scan so flasher flag detection
+works even when no earlier boot step touched the PCIe bus.
+
+Upstream-Status: Inappropriate [boot environment configuration]
+---
+diff --git a/include/configs/rockchip-common.h b/include/configs/rockchip-common.h
+index 3c7ff235..e21d0f0e 100644
+--- a/include/configs/rockchip-common.h
++++ b/include/configs/rockchip-common.h
+@@ -65,6 +65,13 @@
+ 	BOOTCMD_BOOT_FIT
+ #else
+ #define CONFIG_BOOTCOMMAND			\
++	"setenv resin_kernel_load_addr ${kernel_addr_r}; "	\
++	"mmc dev 1; mmc dev 0; nvme scan; "			\
++	"run resin_set_kernel_root; "				\
++	"run set_os_cmdline; "					\
++	"if test -n \"${resin_flasher_dev_index}\"; then "	\
++		"setenv boot_targets ${resin_dev_type}${resin_dev_index}; " \
++	"fi; "							\
+ 	BOOTCMD_BOOT_GBL			\
+ 	BOOTCMD_BOOT_ANDROID			\
+ 	BOOTCMD_BOOT_FIT			\
