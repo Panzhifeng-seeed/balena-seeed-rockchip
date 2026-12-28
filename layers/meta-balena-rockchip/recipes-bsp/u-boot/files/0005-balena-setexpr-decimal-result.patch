@@ -1,4 +1,4 @@
-From: Balena RK3588 integration
+From: Balena RK35xx integration
 Subject: [PATCH] setexpr: store arithmetic results as decimal
 
 meta-balena's rollback environment (env_resin.h) drives hostapp A/B
@@ -12,7 +12,7 @@ rollback entirely through u-boot env scripting:
 This tree stores setexpr results with env_set_hex(), i.e. "0x"-prefixed
 hex strings, while cmd/test.c parses numeric operands with
 simple_strtol(arg, NULL, 10).  strtol("0x4", 10) stops at 'x' and
-yields 0, so the bootcount limit comparison isalways false and the slot
+yields 0, so the bootcount limit comparison is always false and the slot
 comparison compares "4" against "0x4" as strings.  Both rollback
 decisions in resin_check_altroot can never trigger on this u-boot
 (E1 board experiment: bootcount.env updated to "bootcount=0x2" each
@@ -29,14 +29,16 @@ by the OS-side 99-resin-uboot hook.
 
 Upstream-Status: Inappropriate [balena rollback environment arithmetic]
 ---
+diff --git a/cmd/setexpr.c b/cmd/setexpr.c
+index c45fa85c..287e0272 100644
 --- a/cmd/setexpr.c
 +++ b/cmd/setexpr.c
-@@ -370,7 +370,7 @@
- 		return 1;
+@@ -527,7 +527,7 @@ static int do_setexpr(struct cmd_tbl *cmdtp, int flag, int argc,
+ 			return 1;
+ 		}
+ 
+-		env_set_hex(argv[1], value);
++		env_set_ulong(argv[1], value);
  	}
  
--	env_set_hex(argv[1], value);
-+	env_set_ulong(argv[1], value);
- 
- 	return 0;
- }
+ 	if (w == CMD_DATA_SIZE_STR) {
