@@ -16,7 +16,7 @@ permissions:
 jobs:
   yocto:
     name: Yocto
-    uses: balena-os/balena-yocto-scripts/.github/workflows/yocto-build-deploy.yml@4b858287c2b8eb6ffb7bedb66908ddde47525605
+    uses: balena-os/balena-yocto-scripts/.github/workflows/yocto-build-deploy.yml@0d6da848b46e1b399fc46fc5e0abfa4a50140166
     secrets: inherit
     with:
       machine: recomputer-rk3576-devkit
