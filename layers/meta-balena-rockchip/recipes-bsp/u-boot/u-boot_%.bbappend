@@ -54,14 +54,18 @@ EOF2
     fi
 }
 
+BALENA_UBOOT_DEVICES = "0 1"
 UBOOT_EXTLINUX = "1"
 UBOOT_EXTLINUX_LABELS = "balenaOS"
 UBOOT_EXTLINUX_ROOT = "${resin_kernel_root}"
 UBOOT_EXTLINUX_KERNEL_ARGS = "${os_cmdline}"
-# FDTOVERLAYS comes from the fdtoverlays boot variable (extra_uEnv.txt,
-# imported before distro_bootcmd) and FDT/FDTOVERLAYS are macro-expanded
-# by the BSP 0013-pxe patch; 0014 + PREBOOT pick ${board_dtb} for the FDT.
+# FDTOVERLAYS is fully env-driven: the GPU overlay is the factory default,
+# seeded into the deployed extra_uEnv.txt below and toggled by editing it;
+# FDT/FDTOVERLAYS are macro-expanded by the BSP 0013-pxe patch.
+GPU_FDTOVERLAY = "../rockchip-rk3588-panthor-gpu.dtbo"
+GPU_FDTOVERLAY:recomputer-rk3576-devkit = "../rockchip-rk3576-panfrost-gpu.dtbo"
 UBOOT_EXTLINUX_FDTOVERLAYS = "${fdtoverlays}"
+BALENA_UBOOT_DEVICE_TYPES = "mmc nvme"
 BALENA_BOOT_PART = "3"
 BALENA_DEFAULT_ROOT_PART = "4"
 
@@ -75,28 +79,33 @@ default balenaOS
 LABEL balenaOS
     KERNEL /${KERNEL_IMAGETYPE}
     FDT /\${board_dtb}
+    FDTOVERLAYS \${fdtoverlays}
     APPEND ${KERNEL_CMDLINE_ARGS_FLASHER}
 EOF2
 }
 
 do_deploy:append:rk3588() {
+    printf 'fdtoverlays=%s\n' "${GPU_FDTOVERLAY}" > ${DEPLOYDIR}/extra_uEnv.txt
     cat > ${DEPLOY_DIR_IMAGE}/extlinux/extlinux.conf <<EOF2
 default balenaOS
 
 LABEL balenaOS
     KERNEL /${KERNEL_IMAGETYPE}
     FDT /\${board_dtb}
+    FDTOVERLAYS \${fdtoverlays}
     APPEND \${resin_kernel_root} \${os_cmdline} console=ttyFIQ0,1500000n8 rootfstype=ext4 rootwait
 EOF2
 }
 
 do_deploy:append:rk3576() {
+    printf 'fdtoverlays=%s\n' "${GPU_FDTOVERLAY}" > ${DEPLOYDIR}/extra_uEnv.txt
     cat > ${DEPLOY_DIR_IMAGE}/extlinux/extlinux.conf <<EOF2
 default balenaOS
 
 LABEL balenaOS
     KERNEL /${KERNEL_IMAGETYPE}
     FDT /\${board_dtb}
+    FDTOVERLAYS \${fdtoverlays}
     APPEND \${resin_kernel_root} \${os_cmdline} console=ttyFIQ0,1500000n8 rootfstype=ext4 rootwait
 EOF2
 }
