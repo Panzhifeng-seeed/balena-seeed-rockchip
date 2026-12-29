@@ -1,14 +1,8 @@
 #!/bin/bash
 
-# List the device tree overlays this board ships and pick the ones the
-# board's U-Boot applies before starting the kernel.
-#
-# The selection is kept as the `fdtoverlays` variable in extra_uEnv.txt on
-# the boot partition: U-Boot imports that file into its environment before it
-# runs distro_bootcmd, and the FDTOVERLAYS directive of the generated
-# extlinux.conf expands the variable.  Nothing in the read-only rootfs has to
-# be edited, and the selection survives host OS updates.  It takes effect on
-# the next boot.
+# List the device tree overlays this board ships and pick the ones U-Boot
+# applies before starting the kernel; the selection lives as the fdtoverlays
+# variable in extra_uEnv.txt on the boot partition and survives updates.
 
 set -e
 
@@ -22,10 +16,12 @@ usage() {
 	cat <<EOF
 Usage: dt-overlays list
        dt-overlays set <overlay> [<overlay> ...]
+       dt-overlays unset <overlay> [<overlay> ...]
        dt-overlays clear
 
 Overlays are named as 'list' prints them, with or without the .dtbo suffix.
-The selection is stored in $KEY in $ENV_FILE and is
+'set' adds to the selection (already-selected entries are skipped), 'unset'
+removes from it; the selection is stored in $KEY in $ENV_FILE and is
 applied by U-Boot on the next boot, so reboot after changing it.
 EOF
 }
@@ -72,7 +68,8 @@ listed() {
 }
 
 # Accept both "name" and "/boot/name.dtbo", and only overlays this
-# image actually ships.
+# image actually ships.  The recorded path is relative to /boot/extlinux/,
+# i.e. the FAT boot partition root where the dtbos ship flat.
 dtbo_path() {
 	local name=${1##*/}
 
@@ -81,7 +78,7 @@ dtbo_path() {
 		echo "dt-overlays: no such overlay: $1 (see 'dt-overlays list')" >&2
 		exit 1
 	fi
-	printf '%s/%s.dtbo\n' "$OVERLAY_DIR" "$name"
+	printf '../%s.dtbo\n' "$name"
 }
 
 # Rewrite the env file with $1 as the fdtoverlays value; an empty value
@@ -115,7 +112,7 @@ cmd_list() {
 		[ -f "$OVERLAY_DIR/$name.dtbo" ] || continue
 		mark=' '
 		case "$selection" in
-			*" $OVERLAY_DIR/$name.dtbo "*) mark='*' ;;
+			*" ../$name.dtbo "*) mark='*' ;;
 		esac
 		printf '  [%s] %s\n' "$mark" "$name"
 		printf '        %s\n' "$(describe "$name")"
@@ -133,8 +130,62 @@ cmd_list() {
 	printf '\nApplied by U-Boot on the next boot: %s\n' "${selection# }"
 }
 
+# Add the requested overlays to the current selection; entries already
+# selected are not re-added.  Exclusive groups are validated against the
+# merged selection, so a conflicting pick must be unset first.
 cmd_set() {
-	local name base path group seen='' selection=''
+	local name path base group sel sbase sgroup merged added='' conflict=0
+
+	if [ "$#" -eq 0 ]; then
+		usage >&2
+		exit 1
+	fi
+
+	merged=" $(current) "
+
+	for name in "$@"; do
+		path=$(dtbo_path "$name")
+		case " $merged " in
+			*" $path "*)
+				echo "dt-overlays: $path is already selected"
+				continue
+				;;
+		esac
+		merged="$merged $path"
+		added="$added $path"
+	done
+
+	for path in $merged; do
+		base=${path##*/}; base=${base%.dtbo}
+		group=$(group_of "$base")
+		[ -n "$group" ] && [ "$group" != '-' ] || continue
+		for sel in $merged; do
+			[ "$sel" = "$path" ] && continue
+			sbase=${sel##*/}; sbase=${sbase%.dtbo}
+			sgroup=$(group_of "$sbase")
+			if [ "$sgroup" = "$group" ]; then
+				echo "dt-overlays: '$group' overlays are mutually exclusive, pick one" >&2
+				conflict=1
+			fi
+		done
+	done
+	[ "$conflict" -eq 0 ] || exit 1
+
+	merged=$(echo $merged)
+	update_env "$merged"
+	if [ -n "$added" ]; then
+		echo "Added:${added}"
+	else
+		echo "Nothing to add."
+	fi
+	echo "Selection now: $merged"
+	echo "Reboot the device to apply the change."
+}
+
+# Remove the requested overlays from the current selection; entries that
+# are not selected are silently ignored.
+cmd_unset() {
+	local name path target keep='' drop=''
 
 	if [ "$#" -eq 0 ]; then
 		usage >&2
@@ -142,25 +193,22 @@ cmd_set() {
 	fi
 
 	for name in "$@"; do
-		path=$(dtbo_path "$name")
-		base=${path##*/}
-		base=${base%.dtbo}
-		group=$(group_of "$base")
-		if [ -n "$group" ] && [ "$group" != '-' ]; then
-			case " $seen " in
-				*" $group "*)
-					echo "dt-overlays: '$group' overlays are mutually exclusive, pick one" >&2
-					exit 1
-					;;
-			esac
-			seen="$seen $group"
-		fi
-		selection="$selection $path"
+		drop="$drop $(dtbo_path "$name")"
 	done
 
-	selection=${selection# }
-	update_env "$selection"
-	echo "Selected: $selection"
+	for target in $(current); do
+		case " $drop " in
+			*" $target "*)
+				echo "dt-overlays: $target unset"
+				continue
+				;;
+		esac
+		keep="$keep $target"
+	done
+
+	keep=$(echo $keep)
+	update_env "$keep"
+	echo "Selection now: $keep"
 	echo "Reboot the device to apply the change."
 }
 
@@ -177,6 +225,10 @@ case "${1:-}" in
 	set)
 		shift
 		cmd_set "$@"
+		;;
+	unset)
+		shift
+		cmd_unset "$@"
 		;;
 	clear)
 		shift
