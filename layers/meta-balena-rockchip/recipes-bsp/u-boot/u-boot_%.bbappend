@@ -6,8 +6,8 @@ inherit resin-u-boot
 # defconfigs already carry everything board-specific (SPL memory layout,
 # env geometry, hush, FAT, setexpr, nvme).
 SRC_URI:append = " \
-    file://0002-balena-bootcommand.patch \
-    file://0005-balena-setexpr-decimal-result.patch \
+    file://0001-balena-bootcommand.patch \
+    file://0002-balena-setexpr-decimal-result.patch \
 "
 
 # resin-u-boot adds generated env files during configure; remove stale copies
