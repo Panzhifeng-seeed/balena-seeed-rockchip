@@ -7,8 +7,8 @@
 # aufs-util_git.bb is the only target of the aufs-util bbappend carried by
 # meta-balena-common, and wrynose bitbake removed BB_DANGLINGAPPENDS_WARNONLY,
 # so the orphan bbappend makes any targetless parse (bitbake -p) fatal. The
-# actual trim is meta-perl, meta-arm and meta-arm-toolchain, none of which is
-# referenced by any recipe in this tree.
+# actual trim is meta-perl and meta-arm-toolchain, none of which is referenced
+# by any recipe in this tree (meta-arm is not carried at all).
 LCONF_VERSION = "7"
 
 BBPATH = "${TOPDIR}"

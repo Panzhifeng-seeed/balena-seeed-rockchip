@@ -14,10 +14,6 @@
 	path = contracts
 	url = https://github.com/balena-io/contracts.git
 	branch = master
-[submodule "layers/meta-arm"]
-	path = layers/meta-arm
-	url = https://git.yoctoproject.org/meta-arm
-	branch = wrynose
 [submodule "layers/openembedded-core"]
 	path = layers/openembedded-core
 	url = https://git.openembedded.org/openembedded-core.git
